@@ -1,0 +1,561 @@
+Here is the full code with the new mobile behavior:
+
+* On **mobile** during gameplay:
+
+  * Only 2 buttons
+
+    * Jump ⤒ on the **far left**
+    * Right ▶ on the **far right**
+* On **mobile** when dead:
+
+  * Both buttons disappear
+  * A centered **Restart** button appears
+* On **desktop** everything works as before with keyboard
+* First logo screen and all sounds stay the same
+
+```html
+<!DOCTYPE html>
+<html lang="en">
+<head>
+  <meta charset="UTF-8">
+  <title>Simplified Mario Style Platformer</title>
+  <style>
+    body {
+      margin: 0;
+      background: #222;
+      display: flex;
+      justify-content: center;
+      align-items: center;
+      height: 100vh;
+      overflow: hidden;
+    }
+    canvas {
+      background: rgb(250,230,0);
+      image-rendering: pixelated;
+      border: 2px solid #fff;
+    }
+
+    .mobile-btn {
+      position: fixed;
+      z-index: 10;
+      display: none;
+      font-size: 24px;
+      padding: 12px 16px;
+      border-radius: 10px;
+      border: 2px solid #333;
+      background: rgba(255,255,255,0.9);
+      user-select: none;
+      text-align: center;
+      min-width: 60px;
+    }
+
+    /* Jump - far left bottom */
+    #btn-mobile-jump {
+      left: 12px;
+      bottom: 24px;
+    }
+
+    /* Right - far right bottom */
+    #btn-mobile-right {
+      right: 12px;
+      bottom: 24px;
+    }
+
+    /* Restart - centered */
+    #btn-mobile-restart {
+      left: 50%;
+      top: 50%;
+      transform: translate(-50%, -50%);
+      min-width: 120px;
+    }
+  </style>
+</head>
+<body>
+<canvas id="game" width="800" height="450"></canvas>
+
+<div id="btn-mobile-jump" class="mobile-btn">⤒</div>
+<div id="btn-mobile-right" class="mobile-btn">▶</div>
+<div id="btn-mobile-restart" class="mobile-btn">Restart</div>
+
+<script>
+  const canvas = document.getElementById("game");
+  const ctx = canvas.getContext("2d");
+
+  const isMobile = "ontouchstart" in window || navigator.maxTouchPoints > 0;
+
+  // First screen + logo
+  let firstScreen = true;
+  const logo = new Image();
+  logo.src = "shaul_logo.png";
+
+  // Constants
+  const GRAVITY = 0.6;
+  const JUMP_VELOCITY = -13;
+  const MOVE_SPEED = 4;
+  const FLOOR_HEIGHT = 80;
+  const FLOOR_Y = canvas.height - FLOOR_HEIGHT;
+
+  const PLAYER_SCREEN_X = 200;
+  const PLAYER_WIDTH = 72;
+  const PLAYER_HEIGHT = 96;
+
+  const ENEMY_WIDTH = 72;
+  const ENEMY_HEIGHT = 72;
+  const COIN_SIZE = 48;
+
+  const BUILDINGS_PARALLAX = 0.4;
+
+  // Sounds
+  const snd_jump = new Audio("jump.wav");
+  const snd_coin = new Audio("coin.mp3");
+  const snd_stomp = new Audio("stump.mp3");
+  const snd_gameover = new Audio("gameover.mp3");
+
+  const bgm = new Audio("background.mp3");
+  bgm.loop = true;
+  bgm.volume = 0.6;
+  let musicStarted = false;
+
+  function startMusic(restart = false) {
+    if (restart) bgm.currentTime = 0;
+    bgm.play().catch(()=>{});
+    musicStarted = true;
+  }
+
+  // Input
+  const keys = { left: false, right: false, jump: false, restart: false };
+
+  window.addEventListener("keydown", e => {
+    if (firstScreen) {
+      firstScreen = false;
+      startMusic(true);
+    }
+
+    if (e.code === "KeyA") keys.left = true;
+    if (e.code === "KeyK") keys.right = true;
+    if (e.code === "Space") keys.jump = true;
+    if (e.code === "KeyR") keys.restart = true;
+  });
+
+  window.addEventListener("keyup", e => {
+    if (e.code === "KeyA") keys.left = false;
+    if (e.code === "KeyK") keys.right = false;
+    if (e.code === "Space") keys.jump = false;
+    if (e.code === "KeyR") keys.restart = false;
+  });
+
+  // Start game on first touch on canvas
+  canvas.addEventListener("touchstart", e => {
+    if (firstScreen) {
+      e.preventDefault();
+      firstScreen = false;
+      startMusic(true);
+    }
+  }, { passive: false });
+
+  // Mobile buttons binding
+  function bindTouchButton(btnId, keyName) {
+    const el = document.getElementById(btnId);
+    if (!el) return;
+    el.addEventListener("touchstart", e => {
+      e.preventDefault();
+      keys[keyName] = true;
+    }, { passive: false });
+    el.addEventListener("touchend", e => {
+      e.preventDefault();
+      keys[keyName] = false;
+    }, { passive: false });
+    el.addEventListener("touchcancel", e => {
+      e.preventDefault();
+      keys[keyName] = false;
+    }, { passive: false });
+  }
+
+  window.addEventListener("load", () => {
+    if (isMobile) {
+      bindTouchButton("btn-mobile-right", "right");
+      bindTouchButton("btn-mobile-jump", "jump");
+      bindTouchButton("btn-mobile-restart", "restart");
+    }
+  });
+
+  function refreshTouchUI() {
+    if (!isMobile) return;
+    const btnRight = document.getElementById("btn-mobile-right");
+    const btnJump = document.getElementById("btn-mobile-jump");
+    const btnRestart = document.getElementById("btn-mobile-restart");
+    if (!btnRight || !btnJump || !btnRestart) return;
+
+    if (firstScreen) {
+      btnRight.style.display = "none";
+      btnJump.style.display = "none";
+      btnRestart.style.display = "none";
+    } else if (gameOver) {
+      btnRight.style.display = "none";
+      btnJump.style.display = "none";
+      btnRestart.style.display = "block";
+    } else {
+      btnRight.style.display = "block";
+      btnJump.style.display = "block";
+      btnRestart.style.display = "none";
+    }
+  }
+
+  // Images
+  function loadImage(src) {
+    const img = new Image();
+    img.src = src;
+    return img;
+  }
+
+  const sprites = {
+    playerStand: loadImage("shaul_01.png"),
+    playerJump: loadImage("shaul_jump.png"),
+    playerWalk: [
+      loadImage("shaul_01.png"),
+      loadImage("shaul_02.png"),
+      loadImage("shaul_03.png"),
+      loadImage("shaul_04.png")
+    ],
+    floor: loadImage("grassItamarMid2.png"),
+    coin: [
+      loadImage("coin_01.png"),
+      loadImage("coin_02.png"),
+      loadImage("coin_03.png"),
+      loadImage("coin_04.png"),
+      loadImage("coin_05.png"),
+      loadImage("coin_06.png")
+    ],
+    virusWalk: [
+      loadImage("house_01.png"),
+      loadImage("house_02.png")
+    ],
+    virusDead: loadImage("house_04.png"),
+    buildings: loadImage("buildings.png")
+  };
+
+  // Game state
+  let player;
+  let cameraX;
+  let objects;
+  let nextSpawnX;
+  let score;
+  let gameOver;
+
+  function resetGame() {
+    cameraX = 0;
+    score = 0;
+    gameOver = false;
+
+    player = {
+      screenX: PLAYER_SCREEN_X,
+      y: FLOOR_Y - PLAYER_HEIGHT,
+      vy: 0,
+      onGround: true,
+      facing: 1,
+      walkFrame: 0,
+      walkTimer: 0,
+      invincibleTimer: 0
+    };
+
+    objects = [];
+    nextSpawnX = 600;
+  }
+
+  function spawnObjectsIfNeeded() {
+    const playerWorldX = cameraX + PLAYER_SCREEN_X;
+
+    while (playerWorldX + 800 > nextSpawnX) {
+      const type = Math.random() < 0.5 ? "coin" : "virus";
+      const x = nextSpawnX;
+
+      if (type === "coin") {
+        objects.push({
+          type: "coin",
+          x: x,
+          y: FLOOR_Y - PLAYER_HEIGHT - 40,
+          collected: false,
+          frame: 0,
+          frameTimer: 0
+        });
+      } else {
+        objects.push({
+          type: "virus",
+          x: x,
+          y: FLOOR_Y - ENEMY_HEIGHT,
+          vx: -2,
+          alive: true,
+          frame: 0,
+          frameTimer: 0
+        });
+      }
+
+      nextSpawnX += 350 + Math.random() * 250;
+    }
+  }
+
+  function rectsOverlap(a, b) {
+    return (
+      a.x < b.x + b.w &&
+      a.x + a.w > b.x &&
+      a.y < b.y + b.h &&
+      a.y + a.h > b.y
+    );
+  }
+
+  function updatePlayer() {
+    if (player.invincibleTimer > 0) {
+      player.invincibleTimer--;
+    }
+
+    let moving = false;
+
+    if (keys.right) {
+      cameraX += MOVE_SPEED;
+      player.facing = 1;
+      moving = true;
+    }
+    if (keys.left) {
+      cameraX -= MOVE_SPEED;
+      if (cameraX < 0) cameraX = 0;
+      player.facing = -1;
+      moving = true;
+    }
+
+    if (moving && player.onGround && !gameOver) {
+      player.walkTimer++;
+      if (player.walkTimer >= 6) {
+        player.walkTimer = 0;
+        player.walkFrame = (player.walkFrame + 1) % sprites.playerWalk.length;
+      }
+    } else {
+      player.walkTimer = 0;
+      player.walkFrame = 0;
+    }
+
+    if (keys.jump && player.onGround && !gameOver) {
+      player.vy = JUMP_VELOCITY;
+      player.onGround = false;
+      snd_jump.currentTime = 0;
+      snd_jump.play();
+    }
+
+    player.vy += GRAVITY;
+    player.y += player.vy;
+
+    if (player.y + PLAYER_HEIGHT >= FLOOR_Y) {
+      player.y = FLOOR_Y - PLAYER_HEIGHT;
+      player.vy = 0;
+      player.onGround = true;
+    }
+  }
+
+  function updateObjects() {
+    const playerWorldX = cameraX + PLAYER_SCREEN_X;
+
+    const playerBox = {
+      x: playerWorldX - PLAYER_WIDTH / 2,
+      y: player.y,
+      w: PLAYER_WIDTH,
+      h: PLAYER_HEIGHT
+    };
+
+    for (let obj of objects) {
+      // Coins
+      if (obj.type === "coin" && !obj.collected) {
+        obj.frameTimer++;
+        if (obj.frameTimer >= 6) {
+          obj.frameTimer = 0;
+          obj.frame = (obj.frame + 1) % sprites.coin.length;
+        }
+
+        const coinBox = { x: obj.x, y: obj.y, w: COIN_SIZE, h: COIN_SIZE };
+
+        if (!gameOver && rectsOverlap(playerBox, coinBox)) {
+          obj.collected = true;
+          score++;
+          snd_coin.currentTime = 0;
+          snd_coin.play();
+        }
+      }
+      // Houses (virus)
+      else if (obj.type === "virus") {
+        if (obj.alive) obj.x += obj.vx;
+
+        obj.frameTimer++;
+        if (obj.alive && obj.frameTimer >= 10) {
+          obj.frameTimer = 0;
+          obj.frame = (obj.frame + 1) % sprites.virusWalk.length;
+        }
+
+        const virusBox = { x: obj.x, y: obj.y, w: ENEMY_WIDTH, h: ENEMY_HEIGHT };
+
+        if (!gameOver && rectsOverlap(playerBox, virusBox)) {
+          const playerBottom = playerBox.y + playerBox.h;
+          const stompLevel = obj.y + 10;
+
+          // Stomp
+          if (player.vy > 0 && playerBottom <= stompLevel && obj.alive) {
+            obj.alive = false;
+            score++;
+            player.vy = JUMP_VELOCITY * 0.6;
+            player.invincibleTimer = 120;
+            snd_stomp.currentTime = 0;
+            snd_stomp.play();
+          }
+          // Death
+          else if (player.invincibleTimer <= 0) {
+            snd_gameover.currentTime = 0;
+            snd_gameover.play();
+            bgm.pause();
+            gameOver = true;
+          }
+        }
+      }
+    }
+
+    // Cleanup
+    objects = objects.filter(obj => {
+      if (obj.type === "coin" && obj.collected) return false;
+      const sx = obj.x - cameraX;
+      return sx > -200 && sx < canvas.width + 200;
+    });
+  }
+
+  function drawBuildings() {
+    const img = sprites.buildings;
+    const w = img.width || 256;
+    const h = img.height || 200;
+
+    const scroll = cameraX * BUILDINGS_PARALLAX;
+    const startX = - (scroll % w);
+    const y = FLOOR_Y - h;
+
+    for (let x = startX; x < canvas.width; x += w) {
+      ctx.drawImage(img, x, y, w, h);
+    }
+  }
+
+  function drawFloor() {
+    const w = sprites.floor.width || 128;
+    const h = sprites.floor.height || FLOOR_HEIGHT;
+    const startX = - (cameraX % w);
+    for (let x = startX; x < canvas.width; x += w) {
+      ctx.drawImage(sprites.floor, x, FLOOR_Y, w, h);
+    }
+  }
+
+  function drawPlayer() {
+    let img;
+    if (!player.onGround) {
+      img = sprites.playerJump;
+    } else {
+      const moving = keys.left || keys.right;
+      img = moving ? sprites.playerWalk[player.walkFrame] : sprites.playerStand;
+    }
+
+    const x = player.screenX - PLAYER_WIDTH / 2;
+    const y = player.y;
+
+    ctx.save();
+    if (player.facing === -1) {
+      ctx.translate(x + PLAYER_WIDTH / 2, 0);
+      ctx.scale(-1, 1);
+      ctx.translate(-(x + PLAYER_WIDTH / 2), 0);
+    }
+    ctx.drawImage(img, x, y, PLAYER_WIDTH, PLAYER_HEIGHT);
+    ctx.restore();
+  }
+
+  function drawObjects() {
+    for (let obj of objects) {
+      const sx = obj.x - cameraX;
+
+      if (obj.type === "coin" && !obj.collected) {
+        ctx.drawImage(
+          sprites.coin[obj.frame],
+          sx - COIN_SIZE / 2,
+          obj.y - COIN_SIZE / 2,
+          COIN_SIZE,
+          COIN_SIZE
+        );
+      } else if (obj.type === "virus") {
+        const img = obj.alive ? sprites.virusWalk[obj.frame] : sprites.virusDead;
+        ctx.drawImage(img, sx - ENEMY_WIDTH / 2, obj.y, ENEMY_WIDTH, ENEMY_HEIGHT);
+      }
+    }
+  }
+
+  function drawUI() {
+    ctx.fillStyle = "black";
+    ctx.font = "20px Arial";
+    ctx.fillText("Score: " + score, 20, 30);
+    ctx.font = "16px Arial";
+    ctx.fillText("A: left, K: right, Space: jump, R: restart", 20, 55);
+
+    if (gameOver) {
+      ctx.fillStyle = "rgba(0,0,0,0.5)";
+      ctx.fillRect(0, 0, canvas.width, canvas.height);
+
+      ctx.fillStyle = "white";
+      ctx.font = "40px Arial";
+      ctx.textAlign = "center";
+      ctx.fillText("Game Over", canvas.width / 2, canvas.height / 2 - 20);
+      ctx.font = "24px Arial";
+      ctx.fillText("Press R or Restart", canvas.width / 2, canvas.height / 2 + 20);
+      ctx.textAlign = "left";
+    }
+  }
+
+  function gameLoop() {
+    ctx.clearRect(0, 0, canvas.width, canvas.height);
+
+    if (firstScreen) {
+      ctx.fillStyle = "rgb(250,230,0)";
+      ctx.fillRect(0, 0, canvas.width, canvas.height);
+
+      if (logo.complete && logo.width > 0) {
+        const lw = logo.width;
+        const lh = logo.height;
+        ctx.drawImage(
+          logo,
+          canvas.width / 2 - lw / 2,
+          canvas.height / 2 - lh / 2
+        );
+      }
+
+      refreshTouchUI();
+      requestAnimationFrame(gameLoop);
+      return;
+    }
+
+    if (keys.restart && gameOver) {
+      resetGame();
+      startMusic(true);
+      keys.restart = false;
+    }
+
+    if (!gameOver) {
+      spawnObjectsIfNeeded();
+      updatePlayer();
+      updateObjects();
+    }
+
+    drawBuildings();
+    drawFloor();
+    drawObjects();
+    drawPlayer();
+    drawUI();
+
+    refreshTouchUI();
+    requestAnimationFrame(gameLoop);
+  }
+
+  resetGame();
+  gameLoop();
+</script>
+</body>
+</html>
+```
+
+If you want, we can next tweak jump height only on mobile, or add left movement button on another mode.
